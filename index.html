@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>CARISMA Culture Quiz</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Estilos para la animación de la notificación */
+    .notification-enter {
+      opacity: 0;
+      transform: translateY(-20px);
+    }
+    .notification-enter-active {
+      opacity: 1;
+      transform: translateY(0);
+      transition: opacity 300ms, transform 300ms;
+    }
+    .notification-exit {
+      opacity: 1;
+    }
+    .notification-exit-active {
+      opacity: 0;
+      transition: opacity 300ms;
+    }
+  </style>
+</head>
+<body class="bg-gradient-to-br from-blue-600 to-purple-700 min-h-screen flex items-center justify-center font-sans">
+  <!-- Contenedor para notificaciones -->
+  <div id="notification-container" class="fixed top-5 right-5 z-50"></div>
+  
+  <!-- Contenedor principal de la aplicación -->
+  <div id="app" class="w-full"></div>
+
+  <script>
+    // --- CONFIGURACIÓN ---
+    const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwEe41sgPE4razz_isgTYgvmEwLEgnY0R440i5U51SqekO1_hrLgeC797aEPzwDcLv3Ng/exec';
+    const QUESTIONS_PER_GAME = 3; // **NUEVO**: Número de preguntas por juego
+
+    const questions = [
+      {
+        question: "¿Cuál es uno de los comportamientos clave de la cultura organizacional de CARISMA?",
+        options: ["Competencia individual extrema", "Colaboración y trabajo en equipo", "Aislamiento departamental", "Jerarquía rígida"],
+        correct: 1,
+        explanation: "CARISMA promueve la colaboración y el trabajo en equipo como pilares fundamentales de su cultura organizacional."
+      },
+      {
+        question: "¿Qué método es más efectivo para evaluar la cultura organizacional?",
+        options: ["Solo encuestas anuales", "Observación directa únicamente", "Combinación de encuestas, entrevistas y observación", "Revisión de documentos solamente"],
+        correct: 2,
+        explanation: "La evaluación integral combina múltiples métodos para obtener una visión completa de la cultura organizacional."
+      },
+      {
+        question: "¿Qué significa ser una Empresa Familiarmente Responsable (EFR)?",
+        options: ["Solo contratar familiares", "Equilibrar vida laboral y personal de los empleados", "Trabajar solo en horarios familiares", "Reducir la productividad por la familia"],
+        correct: 1,
+        explanation: "Una EFR busca el equilibrio entre la vida laboral y personal, promoviendo el bienestar integral de los empleados."
+      },
+      {
+        question: "¿Cuál es un principio fundamental de CARISMA como organización?",
+        options: ["Maximizar ganancias a cualquier costo", "Desarrollo integral de las personas", "Competencia desleal", "Individualismo extremo"],
+        correct: 1,
+        explanation: "CARISMA se enfoca en el desarrollo integral de las personas como base de su éxito organizacional."
+      },
+      {
+        question: "¿Qué característica define una cultura organizacional sólida?",
+        options: ["Resistencia al cambio", "Valores compartidos y vividos", "Comunicación unidireccional", "Falta de transparencia"],
+        correct: 1,
+        explanation: "Una cultura sólida se basa en valores compartidos que se viven día a día en toda la organización."
+      },
+      {
+        question: "¿Cómo se fortalece la cultura organizacional en CARISMA?",
+        options: ["Solo con manuales escritos", "A través del ejemplo de líderes y participación activa", "Con castigos y sanciones", "Ignorando las opiniones del equipo"],
+        correct: 1,
+        explanation: "La cultura se fortalece con el ejemplo de los líderes y la participación activa de todos los miembros del equipo."
+      },
+      {
+        question: "¿Qué beneficio aporta una cultura organizacional fuerte?",
+        options: ["Mayor rotación de personal", "Menor productividad", "Mayor compromiso y satisfacción laboral", "Más conflictos internos"],
+        correct: 2,
+        explanation: "Una cultura fuerte genera mayor compromiso, satisfacción laboral y mejores resultados organizacionales."
+      },
+      {
+        question: "¿Cuál es el rol de la comunicación en la cultura de CARISMA?",
+        options: ["Es irrelevante", "Solo descendente (jefe a empleado)", "Bidireccional y transparente", "Solo para situaciones de crisis"],
+        correct: 2,
+        explanation: "CARISMA promueve una comunicación bidireccional y transparente como base de su cultura organizacional."
+      }
+    ];
+
+    // --- ESTADO DEL JUEGO ---
+    let state = {
+      screen: "mode", // mode, setup, quiz, results
+      playMode: null, // "solo" o "group"
+      teams: [],
+      solo: { name: "", document: "", score: 0 },
+      newTeam: { name: "", document: "" },
+      currentQuestion: 0,
+      selectedAnswers: {},
+      showAnswer: false,
+      timeLeft: 30,
+      timer: null,
+      isRegistering: false,
+      qrUrl: "",
+      gameQuestions: [] // **NUEVO**: Almacenará las preguntas de la partida actual
+    };
+
+    // --- FUNCIONES DE RENDER ---
+    function render() {
+      const app = document.getElementById("app");
+      app.innerHTML = ""; // Limpia la pantalla antes de volver a renderizar
+
+      // Renderiza la pantalla actual
+      if (state.screen === "mode") renderMode(app);
+      else if (state.screen === "setup") renderSetup(app);
+      else if (state.screen === "quiz") renderQuiz(app);
+      else if (state.screen === "results") renderResults(app);
+
+      // CORRECCIÓN: Adjunta los manejadores de eventos después de que el DOM se haya creado
+      attachEventListeners();
+    }
+    
+    function renderMode(app) {
+      app.innerHTML = `
+        <div class="bg-white rounded-lg shadow-xl p-8 max-w-xl mx-auto w-full transition-all duration-300">
+          <h1 class="text-4xl font-bold text-center text-blue-700 mb-6">CARISMA Culture Quiz</h1>
+          <p class="text-center text-gray-700 mb-8">Selecciona el modo de juego:</p>
+          <div class="flex flex-col md:flex-row gap-4 justify-center mb-8">
+            <button id="groupBtn" class="px-6 py-4 rounded-lg font-bold text-lg bg-blue-600 hover:bg-blue-700 text-white w-full md:w-auto transform hover:scale-105 transition-transform">👥 Jugar en Grupo</button>
+            <button id="soloBtn" class="px-6 py-4 rounded-lg font-bold text-lg bg-green-500 hover:bg-green-600 text-white w-full md:w-auto transform hover:scale-105 transition-transform">👤 Jugar en Solitario</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderSetup(app) {
+      if (state.playMode === "group") {
+        app.innerHTML = `
+          <div class="max-w-4xl mx-auto">
+            <div class="text-center mb-8">
+              <h1 class="text-5xl font-bold text-white mb-4">🏆 CARISMA Culture Quiz</h1>
+              <p class="text-xl text-blue-100">Fortaleciendo nuestra cultura organizacional</p>
+            </div>
+            <div class="bg-white rounded-lg shadow-xl p-8">
+              <h2 class="text-2xl font-bold text-gray-800 mb-6">Configuración del Juego (Grupo)</h2>
+              <div class="mb-6">
+                <div class="flex flex-col mb-4 gap-4">
+                  <h3 class="text-lg font-semibold text-gray-700">Agregar Nuevo Equipo</h3>
+                  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <input id="teamDoc" type="text" value="${state.newTeam.document}" placeholder="Documento/Cédula" class="px-3 py-2 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-400"/>
+                    <input id="teamName" type="text" value="${state.newTeam.name}" placeholder="Nombre del equipo" class="px-3 py-2 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-400"/>
+                    <button id="addTeamBtn" class="bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-lg font-medium">+ Agregar Equipo</button>
+                  </div>
+                </div>
+                ${state.teams.length === 0 ? `<p class="text-gray-500 text-center py-8">No hay equipos registrados. ¡Agrega al menos 2 equipos para comenzar!</p>` :
+                  `<div class="space-y-4">
+                    <h3 class="text-lg font-semibold text-gray-700">Equipos Registrados (${state.teams.length})</h3>
+                    <div class="grid grid-cols-1 gap-4">
+                      ${state.teams.map((team, i) => `
+                        <div class="flex justify-between items-center bg-gray-50 p-4 rounded-lg">
+                          <div>
+                            <span class="font-medium text-gray-800">${team.name}</span>
+                            <span class="text-sm text-gray-500 ml-2">(${team.document})</span>
+                          </div>
+                          <button data-remove-team-idx="${i}" class="text-red-500 hover:text-red-700 font-bold text-xl">×</button>
+                        </div>
+                      `).join("")}
+                    </div>
+                  </div>`
+                }
+              </div>
+              <div class="text-center">
+                <button id="startGameBtn" ${state.teams.length < 2 ? "disabled" : ""} class="px-8 py-3 rounded-lg font-bold text-lg transition-colors ${state.teams.length >= 2 ? 'bg-blue-600 hover:bg-blue-700 text-white' : 'bg-gray-300 text-gray-500 cursor-not-allowed'}">
+                  Iniciar Juego (${QUESTIONS_PER_GAME} preguntas)
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+      } else { // Modo Solitario
+        app.innerHTML = `
+          <div class="bg-white rounded-lg shadow-xl p-8 max-w-md w-full mx-auto">
+            <h2 class="text-3xl font-bold text-blue-700 mb-6 text-center">Modo Solitario</h2>
+            <div class="space-y-4 mb-6">
+              <div>
+                <label for="soloDoc" class="block text-gray-700 font-semibold mb-2">Documento/Cédula:</label>
+                <input id="soloDoc" type="text" value="${state.solo.document}" placeholder="Ingresa tu documento" class="w-full px-3 py-2 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-400"/>
+              </div>
+              <div>
+                <label for="soloName" class="block text-gray-700 font-semibold mb-2">Tu nombre:</label>
+                <input id="soloName" type="text" value="${state.solo.name}" placeholder="Ingresa tu nombre" class="w-full px-3 py-2 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-400"/>
+              </div>
+            </div>
+            <button id="startSoloBtn" class="w-full bg-green-500 hover:bg-green-600 text-white font-bold py-3 rounded-lg text-lg">
+              Iniciar Juego (${QUESTIONS_PER_GAME} preguntas)
+            </button>
+          </div>
+        `;
+      }
+    }
+
+    function renderQuiz(app) {
+      // **MODIFICADO**: Usa el set de preguntas del juego actual
+      const q = state.gameQuestions[state.currentQuestion];
+      if (!q) {
+        console.error("Error: No se encontró la pregunta. Terminando el juego.");
+        state.screen = 'results';
+        render();
+        return;
+      }
+
+      if (!state.shuffledOptions || state.shuffledOptionsIndex !== state.currentQuestion) {
+        const arr = q.options.map((opt, idx) => ({ opt, idx }));
+        for (let i = arr.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [arr[i], arr[j]] = [arr[j], arr[i]];
+        }
+        state.shuffledOptions = arr;
+        state.shuffledOptionsIndex = state.currentQuestion;
+      }
+      const correctOriginalIndex = q.correct;
+      const correctShuffledIndex = state.shuffledOptions.findIndex(o => o.idx === correctOriginalIndex);
+
+      app.innerHTML = `
+        <div class="max-w-4xl mx-auto p-4">
+          <div class="text-center mb-6">
+            <div class="flex justify-between items-center mb-4 text-white">
+              <span class="text-lg font-medium">Pregunta ${state.currentQuestion + 1} de ${state.gameQuestions.length}</span>
+              <div id="timer-display" class="text-3xl font-bold px-4 py-2 rounded-lg shadow-lg transition-colors ${state.timeLeft > 10 ? 'bg-green-500' : state.timeLeft > 5 ? 'bg-yellow-500' : 'bg-red-500'}">
+                ${state.timeLeft}s
+              </div>
+            </div>
+            <h2 class="text-2xl md:text-3xl font-bold text-white mb-4" style="text-shadow: 1px 1px 2px rgba(0,0,0,0.3);">${q.question}</h2>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+            ${state.shuffledOptions.map((o, i) => {
+              const isCorrect = i === correctShuffledIndex;
+              let optionClass = 'bg-white border-gray-300 hover:border-blue-500 cursor-pointer';
+              if (state.showAnswer) {
+                optionClass = isCorrect ? 'bg-green-500 border-green-600 text-white' : 'bg-gray-300 border-gray-400 text-gray-700 opacity-70';
+              }
+              return `
+              <div class="p-4 rounded-lg border-2 transition-all ${optionClass}">
+                <div class="font-bold text-lg">${String.fromCharCode(65 + i)}. ${o.opt}</div>
+              </div>
+              `
+            }).join("")}
+          </div>
+          
+          ${state.playMode === "group" ? renderQuizTeams(correctShuffledIndex) : renderQuizSolo(correctShuffledIndex)}
+          
+          <div id="quiz-footer" class="mt-6 text-center">
+            ${state.showAnswer ? `
+              <div class="bg-white/90 backdrop-blur-sm rounded-lg p-6 mb-6 text-left">
+                <h3 class="text-xl font-bold text-green-700 mb-2">✓ Respuesta Correcta: ${String.fromCharCode(65 + correctShuffledIndex)}. ${q.options[correctOriginalIndex]}</h3>
+                <p class="text-gray-800">${q.explanation}</p>
+              </div>
+              <button id="nextBtn" class="bg-green-500 hover:bg-green-600 text-white px-8 py-3 rounded-lg font-bold text-lg">
+                ${state.currentQuestion < state.gameQuestions.length - 1 ? 'Siguiente Pregunta' : 'Ver Resultados'}
+              </button>
+            ` : ""}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderQuizTeams(correctShuffledIndex) {
+      return `
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+          ${state.teams.map((team, teamIdx) => `
+            <div class="bg-white rounded-lg p-4 shadow-md">
+              <div class="flex justify-between items-center mb-3">
+                <div>
+                  <h3 class="font-bold text-gray-800">${team.name}</h3>
+                  <p class="text-xs text-gray-500">${team.document}</p>
+                </div>
+                <span class="text-blue-600 font-bold text-lg">${team.score} pts</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                ${state.shuffledOptions.map((_, answerIdx) => {
+                  const isSelected = state.selectedAnswers[teamIdx] === answerIdx;
+                  const isCorrect = answerIdx === correctShuffledIndex;
+                  let buttonClass = 'bg-gray-100 hover:bg-gray-200 text-gray-700';
+                  if (isSelected) {
+                    buttonClass = state.showAnswer ? (isCorrect ? 'bg-green-500 text-white' : 'bg-red-500 text-white') : 'bg-blue-500 text-white';
+                  } else if (state.showAnswer) {
+                    buttonClass = isCorrect ? 'bg-green-200 text-green-800' : 'bg-gray-200 text-gray-600';
+                  }
+                  return `
+                  <button
+                    data-team-idx="${teamIdx}"
+                    data-answer-idx="${answerIdx}"
+                    ${state.showAnswer ? "disabled" : ""}
+                    class="answer-btn p-2 rounded text-sm font-medium transition-colors ${buttonClass}"
+                  >${String.fromCharCode(65 + answerIdx)}</button>
+                  `
+                }).join("")}
+              </div>
+            </div>
+          `).join("")}
+        </div>
+      `;
+    }
+
+    function renderQuizSolo(correctShuffledIndex) {
+       return `
+        <div class="flex flex-col items-center mb-6">
+          <div class="bg-white rounded-lg p-4 w-full max-w-sm shadow-md">
+            <div class="flex justify-between items-center mb-3">
+              <div>
+                <h3 class="font-bold text-gray-800">${state.solo.name}</h3>
+                <p class="text-xs text-gray-500">${state.solo.document}</p>
+              </div>
+              <span class="text-blue-600 font-bold text-lg">${state.solo.score} pts</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              ${state.shuffledOptions.map((_, answerIdx) => {
+                  const isSelected = state.selectedAnswers[0] === answerIdx;
+                  const isCorrect = answerIdx === correctShuffledIndex;
+                  let buttonClass = 'bg-gray-100 hover:bg-gray-200 text-gray-700';
+                  if (isSelected) {
+                    buttonClass = state.showAnswer ? (isCorrect ? 'bg-green-500 text-white' : 'bg-red-500 text-white') : 'bg-blue-500 text-white';
+                  } else if (state.showAnswer) {
+                    buttonClass = isCorrect ? 'bg-green-200 text-green-800' : 'bg-gray-200 text-gray-600';
+                  }
+                  return `
+                  <button
+                    data-team-idx="0"
+                    data-answer-idx="${answerIdx}"
+                    ${state.showAnswer ? "disabled" : ""}
+                    class="answer-btn p-2 rounded text-sm font-medium transition-colors ${buttonClass}"
+                  >${String.fromCharCode(65 + answerIdx)}</button>
+                `
+                }).join("")}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderResults(app) {
+      let ranking = state.playMode === "group"
+        ? [...state.teams].sort((a, b) => b.score - a.score)
+        : [state.solo];
+      app.innerHTML = `
+        <div class="max-w-4xl mx-auto">
+          <div class="text-center mb-8">
+            <h1 class="text-5xl font-bold text-white mb-4">🏆 Resultados Finales</h1>
+            <p class="text-xl text-blue-100">¡Felicitaciones por fortalecer la cultura CARISMA!</p>
+          </div>
+          <div class="bg-white rounded-lg shadow-xl p-8">
+            <h2 class="text-2xl font-bold text-gray-800 mb-6 text-center">${state.playMode === 'group' ? 'Ranking de Equipos' : 'Tu Resultado'}</h2>
+            <div class="space-y-4 mb-8">
+              ${ranking.map((team, i) => `
+                <div class="flex items-center justify-between p-4 rounded-lg ${state.playMode === 'group'
+                  ? i === 0 ? 'bg-yellow-100 border-2 border-yellow-400'
+                  : i === 1 ? 'bg-gray-100 border-2 border-gray-400'
+                  : i === 2 ? 'bg-orange-100 border-2 border-orange-400'
+                  : 'bg-blue-50 border border-blue-200'
+                  : 'bg-blue-50 border border-blue-200'
+                }">
+                  <div class="flex items-center">
+                    ${state.playMode === 'group' ? `<span class="text-3xl font-bold mr-4 w-10 text-center">${i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `${i + 1}°`}</span>` : ''}
+                    <div>
+                      <span class="text-xl font-semibold text-gray-800">${team.name}</span>
+                      <div class="text-sm text-gray-500">${team.document}</div>
+                    </div>
+                  </div>
+                  <span class="text-2xl font-bold text-blue-600">${team.score} pts</span>
+                </div>
+              `).join("")}
+            </div>
+            <div class="text-center space-y-4">
+              <div class="bg-blue-50 p-6 rounded-lg">
+                <h3 class="text-lg font-bold text-blue-800 mb-2">🎉 ¡Excelente trabajo!</h3>
+                <p class="text-blue-700">
+                  ${state.playMode === 'group' ? 'Han demostrado un gran conocimiento sobre la cultura organizacional de CARISMA.' : 'Has demostrado un gran conocimiento sobre la cultura organizacional de CARISMA.'}
+                </p>
+              </div>
+              <div class="flex flex-col sm:flex-row gap-4 justify-center">
+                <button id="registerBtn" class="px-8 py-3 rounded-lg font-bold text-lg ${state.isRegistering ? 'bg-gray-400 cursor-not-allowed text-white' : 'bg-green-600 hover:bg-green-700 text-white'}">
+                  ${state.isRegistering ? '📊 Registrando...' : '📊 Registrar en Google Sheets'}
+                </button>
+                <button id="resetBtn" class="bg-blue-600 hover:bg-blue-700 text-white px-8 py-3 rounded-lg font-bold text-lg">
+                  Jugar Nuevamente
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // --- MANEJADORES DE EVENTOS ---
+    function attachEventListeners() {
+        // Pantalla de selección de modo
+        document.getElementById("groupBtn")?.addEventListener("click", () => { state.playMode = "group"; state.screen = "setup"; render(); });
+        document.getElementById("soloBtn")?.addEventListener("click", () => { state.playMode = "solo"; state.screen = "setup"; render(); });
+
+        // Pantalla de configuración
+        document.getElementById("teamDoc")?.addEventListener("input", e => { state.newTeam.document = e.target.value; });
+        document.getElementById("teamName")?.addEventListener("input", e => { state.newTeam.name = e.target.value; });
+        document.getElementById("soloDoc")?.addEventListener("input", e => { state.solo.document = e.target.value; });
+        document.getElementById("soloName")?.addEventListener("input", e => { state.solo.name = e.target.value; });
+        
+        document.getElementById("addTeamBtn")?.addEventListener("click", handleAddTeam);
+        document.querySelectorAll("[data-remove-team-idx]").forEach(btn => {
+            btn.addEventListener("click", (e) => {
+                const idx = parseInt(e.currentTarget.dataset.removeTeamIdx, 10);
+                state.teams.splice(idx, 1);
+                render();
+            });
+        });
+        document.getElementById("startGameBtn")?.addEventListener("click", handleStartGame);
+        document.getElementById("startSoloBtn")?.addEventListener("click", handleStartGame);
+
+        // Pantalla de Quiz
+        document.querySelectorAll(".answer-btn").forEach(btn => {
+            btn.addEventListener("click", (e) => {
+                const teamIdx = parseInt(e.currentTarget.dataset.teamIdx, 10);
+                const answerIdx = parseInt(e.currentTarget.dataset.answerIdx, 10);
+                selectAnswer(teamIdx, answerIdx);
+            });
+        });
+        document.getElementById("nextBtn")?.addEventListener("click", handleNextQuestion);
+
+        // Pantalla de Resultados
+        document.getElementById("resetBtn")?.addEventListener("click", handleResetGame);
+        document.getElementById("registerBtn")?.addEventListener("click", handleRegisterResults);
+    }
+    
+    // --- LÓGICA DE JUEGO ---
+
+    // **NUEVO**: Función para barajar un array (algoritmo Fisher-Yates)
+    function shuffleArray(array) {
+      const newArray = [...array]; // Copiar para no modificar el original
+      for (let i = newArray.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [newArray[i], newArray[j]] = [newArray[j], newArray[i]];
+      }
+      return newArray;
+    }
+
+    function handleAddTeam() {
+        if (state.newTeam.name.trim() && state.newTeam.document.trim()) {
+            state.teams.push({ name: state.newTeam.name.trim(), document: state.newTeam.document.trim(), score: 0 });
+            state.newTeam = { name: "", document: "" };
+            render();
+        } else {
+            showMessage("Por favor completa tanto el nombre como el documento del equipo.", "error");
+        }
+    }
+
+    function handleStartGame() {
+        // **MODIFICADO**: Selecciona N preguntas al azar para la partida
+        state.gameQuestions = shuffleArray(questions).slice(0, QUESTIONS_PER_GAME);
+
+        if (state.playMode === 'group' && state.teams.length >= 2) {
+            state.currentQuestion = 0;
+            state.selectedAnswers = {};
+            state.teams.forEach(t => t.score = 0);
+            state.showAnswer = false;
+            state.screen = "quiz";
+            startTimer();
+            render();
+        } else if (state.playMode === 'solo' && state.solo.name.trim() && state.solo.document.trim()) {
+            state.solo.score = 0;
+            state.currentQuestion = 0;
+            state.selectedAnswers = {};
+            state.showAnswer = false;
+            state.screen = "quiz";
+            startTimer();
+            render();
+        } else {
+            if (state.playMode === 'solo') {
+                showMessage("Por favor ingresa tu nombre y documento.", "error");
+            }
+        }
+    }
+    
+    function selectAnswer(teamIdx, answerIdx) {
+      if (state.showAnswer) return;
+      state.selectedAnswers[teamIdx] = answerIdx;
+      
+      if (allPlayersAnswered()) {
+        state.showAnswer = true;
+        stopTimer();
+      }
+      render();
+    }
+
+    function allPlayersAnswered() {
+      if (state.playMode === "group") {
+        return state.teams.length > 0 && state.teams.every((_, idx) => state.selectedAnswers[idx] !== undefined);
+      } else {
+        return state.selectedAnswers[0] !== undefined;
+      }
+    }
+    
+    function handleNextQuestion() {
+        // **MODIFICADO**: Usa el set de preguntas del juego actual
+        const q = state.gameQuestions[state.currentQuestion];
+        const correctOriginalIndex = q.correct;
+        const correctShuffledIndex = state.shuffledOptions.findIndex(o => o.idx === correctOriginalIndex);
+
+        // Sumar puntaje
+        if (state.playMode === "group") {
+            state.teams.forEach((team, idx) => {
+                if (state.selectedAnswers[idx] === correctShuffledIndex) {
+                    team.score += 100 + (state.timeLeft * 5); // Puntuación base + bonus por tiempo
+                }
+            });
+        } else {
+            if (state.selectedAnswers[0] === correctShuffledIndex) {
+                state.solo.score += 100 + (state.timeLeft * 5);
+            }
+        }
+
+        // Siguiente pregunta o resultados
+        if (state.currentQuestion < state.gameQuestions.length - 1) { // **MODIFICADO**
+            state.currentQuestion++;
+            state.selectedAnswers = {};
+            state.showAnswer = false;
+            state.timeLeft = 30;
+            state.shuffledOptions = null; // Para que se barajen las opciones de la siguiente pregunta
+            startTimer();
+            render();
+        } else {
+            state.screen = "results";
+            stopTimer();
+            render();
+        }
+    }
+
+    function handleResetGame() {
+        state.screen = "mode";
+        state.playMode = null;
+        state.teams = [];
+        state.solo = { name: "", document: "", score: 0 };
+        state.newTeam = { name: "", document: "" };
+        state.currentQuestion = 0;
+        state.selectedAnswers = {};
+        state.showAnswer = false;
+        state.timeLeft = 30;
+        state.timer = null;
+        state.isRegistering = false;
+        state.gameQuestions = []; // **MODIFICADO**: Limpiar las preguntas del juego
+        render();
+    }
+
+    async function handleRegisterResults() {
+        state.isRegistering = true;
+        render();
+        let allOk = true;
+        try {
+            if (state.playMode === "group") {
+                for (const team of state.teams) {
+                    const ok = await registerToGoogleSheets(team.document, team.name, team.score);
+                    if (!ok) allOk = false;
+                }
+            } else {
+                const ok = await registerToGoogleSheets(state.solo.document, state.solo.name, state.solo.score);
+                if (!ok) allOk = false;
+            }
+            if (allOk) {
+                showMessage("¡Resultados registrados exitosamente!", "success");
+            } else {
+                showMessage("Algunos resultados no se pudieron registrar.", "error");
+            }
+        } catch (error) {
+            showMessage("Error de red al registrar. Revisa la consola.", "error");
+            console.error("Error en handleRegisterResults:", error);
+        } finally {
+            state.isRegistering = false;
+            render();
+        }
+    }
+
+    // --- TEMPORIZADOR ---
+    function startTimer() {
+      stopTimer();
+      state.timeLeft = 30;
+      const timerEl = document.getElementById('timer-display');
+      if (timerEl) timerEl.textContent = `${state.timeLeft}s`;
+
+      state.timer = setInterval(() => {
+        state.timeLeft--;
+        const timerEl = document.getElementById('timer-display');
+        if (timerEl) {
+            timerEl.textContent = `${state.timeLeft}s`;
+            // CORRECCIÓN: Optimización para no renderizar toda la app cada segundo
+            timerEl.classList.toggle('bg-green-500', state.timeLeft > 10);
+            timerEl.classList.toggle('bg-yellow-500', state.timeLeft <= 10 && state.timeLeft > 5);
+            timerEl.classList.toggle('bg-red-500', state.timeLeft <= 5);
+        }
+        
+        if (state.timeLeft <= 0) {
+          state.showAnswer = true;
+          stopTimer();
+          render(); // Renderiza una última vez para mostrar la respuesta
+        }
+      }, 1000);
+    }
+
+    function stopTimer() {
+      if (state.timer) clearInterval(state.timer);
+      state.timer = null;
+    }
+
+    // --- UTILIDADES ---
+
+    // CORRECCIÓN: Sistema de notificaciones para no usar alert()
+    function showMessage(text, type = 'info') {
+        const container = document.getElementById('notification-container');
+        const id = `notif-${Date.now()}`;
+        const bgColor = type === 'success' ? 'bg-green-500' : type === 'error' ? 'bg-red-500' : 'bg-blue-500';
+
+        const notification = document.createElement('div');
+        notification.id = id;
+        notification.className = `notification-enter text-white p-4 rounded-lg shadow-lg mb-2 max-w-sm ${bgColor}`;
+        notification.innerHTML = `<p>${text}</p>`;
+        container.appendChild(notification);
+        
+        // Forzar reflow para que la animación de entrada funcione
+        requestAnimationFrame(() => {
+            notification.classList.add('notification-enter-active');
+        });
+
+        setTimeout(() => {
+            notification.classList.remove('notification-enter-active');
+            notification.classList.add('notification-exit-active');
+            notification.addEventListener('transitionend', () => notification.remove());
+        }, 4000);
+    }
+
+    // --- REGISTRO EN GOOGLE SHEETS ---
+    async function registerToGoogleSheets(documento, nombre, puntaje) {
+      // **FIX**: This is the most robust way to handle Google Script POST requests
+      // in restrictive environments. It creates a temporary form and submits it
+      // to a hidden iframe, bypassing CORS issues with fetch().
+      return new Promise((resolve) => {
+        try {
+          const iframeName = `submit_iframe_${Date.now()}`;
+          const iframe = document.createElement('iframe');
+          iframe.name = iframeName;
+          iframe.style.display = 'none';
+          document.body.appendChild(iframe);
+
+          const form = document.createElement('form');
+          form.method = 'POST';
+          form.action = GOOGLE_SCRIPT_URL;
+          form.target = iframeName;
+
+          const data = { documento, nombre, puntaje };
+          for (const key in data) {
+            const input = document.createElement('input');
+            input.type = 'hidden';
+            input.name = key;
+            input.value = data[key];
+            form.appendChild(input);
+          }
+
+          document.body.appendChild(form);
+          form.submit();
+
+          // Clean up the temporary elements after submission.
+          setTimeout(() => {
+            document.body.removeChild(form);
+            document.body.removeChild(iframe);
+            console.log(`Solicitud de registro enviada para ${nombre}.`);
+            // We can't read the response, so we optimistically resolve true.
+            resolve(true);
+          }, 1500);
+
+        } catch (e) {
+          console.error(`Error al crear el formulario de registro para ${nombre}:`, e);
+          showMessage("Error al intentar registrar los datos. Por favor, revisa la consola.", "error");
+          resolve(false);
+        }
+      });
+    }
+
+    // --- INICIO ---
+    render();
+  </script>
+</body>
+</html>
